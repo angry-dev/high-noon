@@ -38,6 +38,8 @@ npm test        # rule tests
 | `src/game/world.ts` | Street, sky, lights, props |
 | `src/game/gunslinger.ts` | Opponent model and animation |
 | `src/game/viewmodel.ts` | First-person revolver |
+| `src/game/effects.ts` | Muzzle smoke, tracers, dust, camera shake |
+| `src/game/spring.ts` | Spring and easing helpers for animation |
 | `src/game/audio.ts` | Synthesized WebAudio sound |
 | `src/game/i18n.ts` | English and Korean UI text |
 

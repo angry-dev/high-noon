@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { Sfx } from "./audio";
 import { botDecide, botQuickdrawMs, botTell, botThinkFraction } from "./bot";
+import { Effects } from "./effects";
 import { Gunslinger } from "./gunslinger";
 import {
   Action,
@@ -27,6 +28,13 @@ const EYE = 1.62;
 const COVER_EYE = 0.82;
 const OPP_Z = -7.5;
 
+
+const ICON = {
+  load: `<svg viewBox="0 0 40 48" aria-hidden="true"><path d="M20 3c5 0 7.5 6 7.5 12.5V19h-15v-3.5C12.5 9 15 3 20 3z" opacity=".6"/><rect x="12.5" y="20" width="15" height="20" rx="1.5"/><rect x="10.5" y="40" width="19" height="5" rx="1.2"/></svg>`,
+  shoot: `<svg viewBox="0 0 64 44" aria-hidden="true"><path d="M3 9h36l2.5-4h7.5v4h12v8H41l-3.5 3.5h-6L29 24h-5.5l-4 16H7.5l5-17.5L3 21z"/><circle cx="30" cy="15" r="4.5" opacity=".45"/><path d="M24 24c0 4 2 6 5 6" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".6"/></svg>`,
+  cover: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3l17 6.5V22c0 11-7.5 19.5-17 23C14.5 41.5 7 33 7 22V9.5z"/><path d="M24 9v30" stroke="#0004" stroke-width="2.5"/></svg>`,
+};
+const STAR = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l2.9 6.6 7.2.7-5.4 4.8 1.6 7.1L12 17.3 5.7 21l1.6-7.1L1.9 9.1l7.2-.7z"/></svg>`;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent: HTMLElement, html = "") {
   const e = document.createElement(tag);
@@ -83,6 +91,9 @@ export class Game {
   private flashA: Flash;
   private flashB: Flash;
   private spark: Flash;
+  private fx: Effects;
+  private puffed = false;
+  private holstered = false;
   private ray = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
   private raf = 0;
@@ -144,6 +155,7 @@ export class Game {
     this.flashA = new Flash(this.scene);
     this.flashB = new Flash(this.scene);
     this.spark = new Flash(this.scene, 0xfff0b0);
+    this.fx = new Effects(this.scene);
 
     this.lang = initialLang();
     this.hud = el("div", "hn-hud", host);
@@ -176,12 +188,12 @@ export class Game {
   private buildHud() {
     const h = this.hud;
     const top = el("div", "hn-top", h);
-    this.ui.youPips = el("div", "hn-side", top);
+    this.ui.youPips = el("div", "hn-plate", top);
     const mid = el("div", "hn-mid", top);
     this.ui.round = el("div", "hn-round", mid);
-    const bar = el("div", "hn-timer", mid);
-    this.ui.timer = el("div", "hn-timer-fill", bar);
-    this.ui.botPips = el("div", "hn-side hn-right", top);
+    const fuse = el("div", "hn-fuse", mid);
+    this.ui.timer = el("div", "hn-fuse-fill", fuse, `<i class="hn-spark"></i>`);
+    this.ui.botPips = el("div", "hn-plate hn-right", top);
 
     this.ui.oppStatus = el("div", "hn-opp", h);
     this.ui.center = el("div", "hn-center", h);
@@ -191,7 +203,12 @@ export class Game {
     this.ui.ammo = el("div", "hn-ammo", bottom);
     const acts = el("div", "hn-actions", bottom);
     for (const a of ["load", "shoot", "cover"] as Action[]) {
-      const b = el("button", "hn-act", acts, `<span class="hn-act-name"></span><kbd></kbd>`);
+      const b = el(
+        "button",
+        "hn-act hn-act-" + a,
+        acts,
+        `<span class="hn-ic">${ICON[a as keyof typeof ICON]}</span><span class="hn-act-name"></span><kbd></kbd><span class="hn-stamp"></span><span class="hn-why"></span>`,
+      );
       b.dataset.a = a;
       b.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
@@ -285,19 +302,31 @@ export class Game {
       w === 0 ? t.wonBy(this.m.wins[0], this.m.wins[1]) : t.lostBy(this.m.wins[1], this.m.wins[0]);
   }
 
+  private prevAmmo = -1;
+
   private renderHud() {
     const t = this.t;
-    const pips = (n: number) => [0, 1].map((i) => `<i class="${i < n ? "on" : ""}"></i>`).join("");
-    this.ui.youPips.innerHTML = `<span>${t.you}</span><div class="hn-pips">${pips(this.m.wins[0])}</div>`;
-    this.ui.botPips.innerHTML = `<div class="hn-pips">${pips(this.m.wins[1])}</div><span>${t.bot}</span>`;
+    const stars = (n: number) => [0, 1].map((i) => `<i class="${i < n ? "on" : ""}">${STAR}</i>`).join("");
+    this.ui.youPips.innerHTML = `<span class="hn-name">${t.you}</span><span class="hn-stars">${stars(this.m.wins[0])}</span>`;
+    this.ui.botPips.innerHTML = `<span class="hn-stars">${stars(this.m.wins[1])}</span><span class="hn-name">${t.bot}</span>`;
     this.ui.round.textContent = t.duelRound(this.m.duel + 1, this.m.round + 1);
+
+    const ammo = this.m.ammo[0];
+    const prev = this.prevAmmo;
     this.ui.ammo.innerHTML =
-      Array.from({ length: MAX_AMMO }, (_, i) => `<i class="${i < this.m.ammo[0] ? "on" : ""}"></i>`).join("") +
-      `<span>${this.m.ammo[0]}/${MAX_AMMO}</span>`;
+      Array.from({ length: MAX_AMMO }, (_, i) => {
+        const cls = i < ammo ? (prev >= 0 && i >= prev ? "on pop" : "on") : prev > i ? "spent" : "";
+        return `<i class="${cls}">${ICON.load}</i>`;
+      }).join("") + `<span>${ammo}<small>/${MAX_AMMO}</small></span>`;
+    this.prevAmmo = ammo;
+
     for (const a of ["load", "shoot", "cover"] as Action[]) {
       const b = this.ui["act_" + a];
+      const why = a === "shoot" && ammo === 0 ? t.noAmmo : a === "load" && ammo === MAX_AMMO ? t.full : "";
       b.classList.toggle("sel", this.choice[0] === a);
-      b.classList.toggle("dim", (a === "shoot" && this.m.ammo[0] === 0) || (a === "load" && this.m.ammo[0] === MAX_AMMO));
+      b.classList.toggle("dim", !!why);
+      b.querySelector(".hn-why")!.textContent = why;
+      b.querySelector(".hn-stamp")!.textContent = t.locked;
     }
   }
 
@@ -305,8 +334,14 @@ export class Game {
   private say(make: (t: Dict) => [string, string?] = () => [""], cls = "") {
     this.lastSay = [make, cls];
     const [text, sub = ""] = make(this.t);
-    this.ui.center.textContent = text;
-    this.ui.center.className = "hn-center " + cls + (text ? " show" : "");
+    const c = this.ui.center;
+    const same = c.textContent === text && c.classList.contains(cls || "_");
+    c.textContent = text;
+    if (!same) {
+      c.className = "hn-center " + cls;
+      void c.offsetWidth; // restart the stamp-in animation
+    }
+    c.classList.toggle("show", !!text);
     this.ui.sub.textContent = sub;
     this.ui.sub.classList.toggle("show", !!sub);
   }
@@ -329,6 +364,9 @@ export class Game {
 
   private startDuel() {
     this.opp.reset();
+    this.vm.reset();
+    this.choice = [null, null];
+    this.ui.red.classList.remove("hit");
     this.fall = 0;
     this.eyeTarget = EYE;
     this.playerHistory = [];
@@ -351,6 +389,7 @@ export class Game {
     this.opp.aim = 0;
     this.opp.crouch = 0;
     this.vm.raise = 0;
+    this.vm.lowered = 0;
     this.eyeTarget = EYE;
     this.fovTarget = 52;
     this.lastTick = 0;
@@ -367,6 +406,7 @@ export class Game {
     if (this.phase !== "choose" || this.choice[0]) return;
     this.choice[0] = a;
     this.sfx.tick();
+    this.sfx.lock();
     this.renderHud();
   }
 
@@ -391,40 +431,79 @@ export class Game {
     if (him === "cover") { this.opp.crouch = 1; this.sfx.cover(); }
     if (him === "shoot") this.opp.aim = 1;
     if (me === "load") { this.vm.playLoad(); this.sfx.load(); }
-    if (me === "cover") { this.eyeTarget = COVER_EYE; this.sfx.cover(); }
+    if (me === "cover") { this.eyeTarget = COVER_EYE; this.vm.lowered = 1; this.sfx.cover(); }
     if (me === "shoot") this.vm.raise = 0.6;
     if (this.choice[0] === "shoot" && me === "none") this.sfx.dryFire();
     this.say((t) => [`${t.act[me]}  ${t.vs}  ${t.act[him]}`], "duo");
+  }
+
+  private camDir() {
+    return this.camera.getWorldDirection(new THREE.Vector3());
+  }
+
+  /** Bot's muzzle: flash, smoke, a streak toward me (or into my cover). */
+  private botShot(blocked: boolean) {
+    const po = this.opp.muzzleWorld(new THREE.Vector3());
+    this.opp.fire();
+    this.flashB.at(po, 0.45);
+    this.sfx.gunshot(true);
+    this.fx.muzzleSmoke(po, new THREE.Vector3(0, 0, 1), 0.35);
+    const target = blocked
+      ? new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.78, -1.4)
+      : this.camera.position.clone().add(new THREE.Vector3(0.15, -0.1, 0));
+    this.fx.tracer(po, target);
+    this.fx.addTrauma(blocked ? 0.45 : 0.3);
+    if (blocked) {
+      this.fx.impact(target);
+      this.spark.at(target, 0.4);
+      this.sfx.ricochet();
+    }
+  }
+
+  /** My muzzle: flash, smoke, recoil, a streak to where the bullet lands. */
+  private myShot(target: THREE.Vector3, result: "hit" | "cover" | "miss") {
+    const pm = this.vm.muzzleWorld(new THREE.Vector3());
+    this.vm.fire();
+    this.flashA.at(pm.clone().add(this.camDir().multiplyScalar(0.12)), 0.13);
+    this.sfx.gunshot();
+    this.fx.muzzleSmoke(pm, this.camDir(), 0.18);
+    this.fx.tracer(pm, target);
+    this.fx.addTrauma(0.35);
+    if (result === "cover") {
+      this.fx.impact(target);
+      this.spark.at(target, 0.5);
+      this.opp.flinch();
+      this.sfx.ricochet();
+    } else if (result === "hit") this.fx.thud(target);
+    else this.fx.impact(target, false);
   }
 
   private shots() {
     const r = this.result!;
     const [me, him] = r.effective;
     if (r.outcome.kind === "standoff") return;
-    const p = new THREE.Vector3();
-    if (him === "shoot") {
-      this.opp.fire();
-      this.flashB.at(this.opp.muzzleWorld(p), 0.9);
-      this.sfx.gunshot(true);
-    }
+    if (him === "shoot") this.botShot(r.blocked[1]);
     if (me === "shoot") {
-      this.vm.fire();
-      this.flashA.at(this.vm.muzzleWorld(p), 0.35);
-      this.sfx.gunshot();
+      const target = r.blocked[0]
+        ? new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.5, OPP_Z + 1.35)
+        : this.opp.chestWorld(new THREE.Vector3());
+      this.myShot(target, r.blocked[0] ? "cover" : "hit");
     }
-    if (r.blocked[0]) { this.spark.at(new THREE.Vector3(0.3, 0.6, OPP_Z + 1.4), 0.5); this.sfx.ricochet(); }
-    if (r.blocked[1]) { this.spark.at(new THREE.Vector3(-0.2, 0.8, -0.7), 0.4); this.sfx.ricochet(); }
   }
 
   private endDuel(winner: 0 | 1, sub: (t: Dict) => string = () => "") {
     this.duelWinner = winner;
     this.timeScale = 0.35;
+    this.puffed = false;
+    this.holstered = false;
     if (winner === 0) {
       this.opp.dead = 0.001;
       this.say((t) => [t.hesDown, sub(t)], "win");
     } else {
       this.fall = 0.001;
       this.opp.aim = 1;
+      this.vm.drop = 1;
+      this.fx.addTrauma(1);
       this.ui.red.classList.remove("hit");
       void this.ui.red.offsetWidth;
       this.ui.red.classList.add("hit");
@@ -450,14 +529,12 @@ export class Game {
 
   private quickdrawShot() {
     const elapsed = this.pt * 1000;
-    this.vm.fire();
-    const p = new THREE.Vector3();
-    this.flashA.at(this.vm.muzzleWorld(p), 0.35);
-    this.sfx.gunshot();
     this.ray.setFromCamera(this.mouse, this.camera);
+    const hit = this.ray.intersectObject(this.opp.hitbox, false)[0];
+    const target = hit ? hit.point : this.ray.ray.at(40, new THREE.Vector3());
+    this.myShot(target, hit ? "hit" : "miss");
     // Anything faster than a human can react counts as a miss, not a hit.
-    if (elapsed >= MIN_HUMAN_REACTION_MS && this.qdPlayerMs === null && this.ray.intersectObject(this.opp.hitbox, false).length)
-      this.qdPlayerMs = elapsed;
+    if (hit && elapsed >= MIN_HUMAN_REACTION_MS && this.qdPlayerMs === null) this.qdPlayerMs = elapsed;
   }
 
   private finishQuickdraw(falseStart: boolean) {
@@ -479,10 +556,7 @@ export class Game {
     }
     if (res.winner === 1) {
       this.opp.aim = 1;
-      this.opp.fire();
-      const p = new THREE.Vector3();
-      this.flashB.at(this.opp.muzzleWorld(p), 0.9);
-      this.sfx.gunshot(true);
+      this.botShot(false);
     }
     const ms = this.qdPlayerMs;
     const sub = (t: Dict) => (falseStart ? t.tooEarly : ms !== null ? t.yourDraw(Math.round(ms)) : t.tooSlow);
@@ -553,6 +627,7 @@ export class Game {
     this.flashA.update(dt);
     this.flashB.update(dt);
     this.spark.update(dt);
+    this.fx.update(gdt, dt);
     this.updateCamera(dt);
   }
 
@@ -631,8 +706,19 @@ export class Game {
         break;
       }
       case "duelEnd":
-        if (this.duelWinner === 0) this.opp.dead = Math.min(1, this.opp.dead + dt * 1.2);
-        else this.fall = Math.min(1, this.fall + dt * 1.1);
+        if (this.duelWinner === 0) {
+          if (!this.puffed && this.opp.dead > 1.1) {
+            this.puffed = true;
+            this.fx.groundPuff(this.opp.root.position.clone().add(new THREE.Vector3(0, 0.1, -1.2)));
+            this.fx.addTrauma(0.15);
+          }
+        } else {
+          this.fall = Math.min(1, this.fall + dt * 1.1);
+          if (!this.holstered && t > 1.4) {
+            this.holstered = true;
+            this.opp.holster();
+          }
+        }
         if (t > 3.2) {
           this.timeScale = 1;
           this.m = awardDuel(this.m, this.duelWinner);
@@ -660,9 +746,10 @@ export class Game {
     this.camera.updateProjectionMatrix();
     const f = 1 - Math.pow(1 - this.fall, 2);
     const sway = Math.sin(performance.now() / 1300) * 0.01;
-    this.camera.position.set(sway, this.eye - f * 1.1, 0);
+    const sh = this.fx.shake;
+    this.camera.position.set(sway + sh.x, this.eye - f * 1.1 + sh.y, 0);
     this.camera.lookAt(this.opp.root.position.x * 0.15 + sway, 1.2 - f * 1.5 + (this.eye - EYE) * 0.5, OPP_Z);
-    this.camera.rotateZ(f * 0.6);
+    this.camera.rotateZ(f * 0.6 + sh.z);
     this.vm.group.visible = this.fall < 0.3;
   }
 }

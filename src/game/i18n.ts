@@ -42,6 +42,9 @@ const en = {
   wonBy: (a: number, b: number) => `You won ${a}–${b}. The town is yours.`,
   lostBy: (a: number, b: number) => `He won ${a}–${b}. Dust yourself off.`,
   again: "Duel again",
+  locked: "LOCKED",
+  noAmmo: "No ammo",
+  full: "Full",
 };
 
 export type Dict = typeof en;
@@ -87,6 +90,9 @@ const ko: Dict = {
   wonBy: (a, b) => `${a}:${b} 승리. 이 마을은 이제 당신 것이다.`,
   lostBy: (a, b) => `${a}:${b} 패배. 먼지 털고 다시 일어서라.`,
   again: "다시 결투",
+  locked: "확정",
+  noAmmo: "탄 없음",
+  full: "가득 참",
 };
 
 export const STRINGS: Record<Lang, Dict> = { en, ko };

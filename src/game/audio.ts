@@ -123,6 +123,12 @@ export class Sfx {
     this.burst(0.15, 1500, 0.4, "bandpass");
   }
 
+  /** Hammer cocked: a choice is locked in. */
+  lock() {
+    this.burst(0.04, 2500, 0.45, "bandpass");
+    this.tone(320, 0.06, 0.12, "square", 0.04);
+  }
+
   tick() {
     this.tone(1200, 0.03, 0.06, "square");
   }
