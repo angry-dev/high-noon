@@ -17,6 +17,7 @@ import {
   resolveRound,
   RoundResult,
 } from "./rules";
+import { Dict, initialLang, Lang, saveLang, STRINGS } from "./i18n";
 import { ViewModel } from "./viewmodel";
 import { buildWorld, Dust, Tumbleweed } from "./world";
 
@@ -26,7 +27,6 @@ const EYE = 1.62;
 const COVER_EYE = 0.82;
 const OPP_Z = -7.5;
 
-const LABEL: Record<Action, string> = { load: "LOAD", shoot: "FIRE", cover: "COVER", none: "FROZE" };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent: HTMLElement, html = "") {
   const e = document.createElement(tag);
@@ -90,6 +90,8 @@ export class Game {
   private ro: ResizeObserver;
   private disposed = false;
   private manual = false;
+  private lang: Lang = "en";
+  private lastSay: [(t: Dict) => [string, string?], string] = [() => [""], ""];
 
   // flow
   private phase: Phase = "title";
@@ -143,6 +145,7 @@ export class Game {
     this.flashB = new Flash(this.scene);
     this.spark = new Flash(this.scene, 0xfff0b0);
 
+    this.lang = initialLang();
     this.hud = el("div", "hn-hud", host);
     this.buildHud();
 
@@ -187,18 +190,15 @@ export class Game {
     const bottom = el("div", "hn-bottom", h);
     this.ui.ammo = el("div", "hn-ammo", bottom);
     const acts = el("div", "hn-actions", bottom);
-    const mk = (a: Action, key: string, name: string) => {
-      const b = el("button", "hn-act", acts, `<span class="hn-act-name">${name}</span><kbd>${key}</kbd>`);
+    for (const a of ["load", "shoot", "cover"] as Action[]) {
+      const b = el("button", "hn-act", acts, `<span class="hn-act-name"></span><kbd></kbd>`);
       b.dataset.a = a;
       b.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
         this.choose(a);
       });
       this.ui["act_" + a] = b;
-    };
-    mk("load", "R", "Load");
-    mk("shoot", "Click / F", "Fire");
-    mk("cover", "Space", "Cover");
+    }
 
     this.ui.cross = el("div", "hn-cross", h);
     this.ui.bars = el("div", "hn-bars", h, "<i></i><i></i>");
@@ -208,29 +208,89 @@ export class Game {
     const title = el("div", "hn-screen", h);
     title.innerHTML = `
       <h1>High Noon</h1>
-      <p class="hn-tag">Read your opponent. Choose at the same time. Only one walks away.</p>
-      <div class="hn-rules">
-        <div><b>Load</b><span>+1 bullet (max 3)</span></div>
-        <div><b>Fire</b><span>Hits unless they take cover</span></div>
-        <div><b>Cover</b><span>Blocks a shot</span></div>
-      </div>
-      <p class="hn-note">Both fire at once → <b>DRAW!</b> Aim and click first. One hit ends a duel. Best of 3.<br>Watch his gun hand — it may give him away. Or not.</p>
-      <button class="hn-go">Start duel</button>
-      <p class="hn-small">Prototype · you vs bot</p>`;
+      <p class="hn-tag"></p>
+      <div class="hn-rules"></div>
+      <p class="hn-note"></p>
+      <button class="hn-go"></button>
+      <p class="hn-small"></p>`;
     this.ui.title = title;
     title.querySelector(".hn-go")!.addEventListener("click", () => this.startMatch());
 
     const end = el("div", "hn-screen hn-end", h);
-    end.innerHTML = `<h1 class="hn-end-title"></h1><p class="hn-end-sub"></p><button class="hn-go">Duel again</button>`;
+    end.innerHTML = `<h1 class="hn-end-title"></h1><p class="hn-end-sub"></p><button class="hn-go"></button>`;
     this.ui.end = end;
     end.querySelector(".hn-go")!.addEventListener("click", () => this.startMatch());
+
+    // Language switch, always reachable.
+    const lang = el("div", "hn-lang", h);
+    for (const [code, name] of [["ko", "한국어"], ["en", "EN"]] as [Lang, string][]) {
+      const b = el("button", "", lang, name);
+      b.dataset.lang = code;
+      b.setAttribute("aria-label", code === "ko" ? "한국어로 보기" : "Show in English");
+      b.addEventListener("pointerdown", (e) => e.stopPropagation());
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        (e.currentTarget as HTMLElement).blur();
+        this.setLang(code);
+      });
+    }
+    this.ui.lang = lang;
+    this.applyLang();
+  }
+
+  private get t() {
+    return STRINGS[this.lang];
+  }
+
+  private setLang(l: Lang) {
+    this.lang = l;
+    saveLang(l);
+    this.applyLang();
+  }
+
+  /** Re-write every piece of static text in the current language. */
+  private applyLang() {
+    const t = this.t;
+    document.documentElement.lang = this.lang;
+    for (const b of this.ui.lang.querySelectorAll("button")) b.classList.toggle("on", b.dataset.lang === this.lang);
+    const keys: Record<string, [string, string]> = {
+      load: [t.load, "R"],
+      shoot: [t.fire, t.keyFire],
+      cover: [t.cover, "Space"],
+    };
+    for (const [a, [name, key]] of Object.entries(keys)) {
+      const b = this.ui["act_" + a];
+      b.querySelector(".hn-act-name")!.textContent = name;
+      b.querySelector("kbd")!.textContent = key;
+    }
+    const title = this.ui.title;
+    title.querySelector(".hn-tag")!.textContent = t.tag;
+    title.querySelector(".hn-rules")!.innerHTML = t.rules.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join("");
+    title.querySelector(".hn-note")!.innerHTML = t.note;
+    title.querySelector(".hn-go")!.textContent = t.start;
+    title.querySelector(".hn-small")!.textContent = t.small;
+    this.ui.end.querySelector(".hn-go")!.textContent = t.again;
+    this.renderEnd();
+    this.say(...this.lastSay);
+    if (this.phase === "choose") this.ui.oppStatus.textContent = this.choice[1] ? t.decided : t.thinking;
+    this.renderHud();
+  }
+
+  private renderEnd() {
+    const w = matchWinner(this.m);
+    if (w === null) return;
+    const t = this.t;
+    this.ui.end.querySelector(".hn-end-title")!.textContent = w === 0 ? t.victory : t.defeat;
+    this.ui.end.querySelector(".hn-end-sub")!.textContent =
+      w === 0 ? t.wonBy(this.m.wins[0], this.m.wins[1]) : t.lostBy(this.m.wins[1], this.m.wins[0]);
   }
 
   private renderHud() {
+    const t = this.t;
     const pips = (n: number) => [0, 1].map((i) => `<i class="${i < n ? "on" : ""}"></i>`).join("");
-    this.ui.youPips.innerHTML = `<span>You</span><div class="hn-pips">${pips(this.m.wins[0])}</div>`;
-    this.ui.botPips.innerHTML = `<div class="hn-pips">${pips(this.m.wins[1])}</div><span>Bot</span>`;
-    this.ui.round.textContent = `Duel ${this.m.duel + 1} · Round ${this.m.round + 1}`;
+    this.ui.youPips.innerHTML = `<span>${t.you}</span><div class="hn-pips">${pips(this.m.wins[0])}</div>`;
+    this.ui.botPips.innerHTML = `<div class="hn-pips">${pips(this.m.wins[1])}</div><span>${t.bot}</span>`;
+    this.ui.round.textContent = t.duelRound(this.m.duel + 1, this.m.round + 1);
     this.ui.ammo.innerHTML =
       Array.from({ length: MAX_AMMO }, (_, i) => `<i class="${i < this.m.ammo[0] ? "on" : ""}"></i>`).join("") +
       `<span>${this.m.ammo[0]}/${MAX_AMMO}</span>`;
@@ -241,7 +301,10 @@ export class Game {
     }
   }
 
-  private say(text: string, sub = "", cls = "") {
+  /** Show a centre message. Text is built from the language table so a language switch can redraw it. */
+  private say(make: (t: Dict) => [string, string?] = () => [""], cls = "") {
+    this.lastSay = [make, cls];
+    const [text, sub = ""] = make(this.t);
     this.ui.center.textContent = text;
     this.ui.center.className = "hn-center " + cls + (text ? " show" : "");
     this.ui.sub.textContent = sub;
@@ -270,12 +333,13 @@ export class Game {
     this.eyeTarget = EYE;
     this.playerHistory = [];
     this.renderer.domElement.style.filter = "";
-    this.say(`Duel ${this.m.duel + 1}`, this.m.duel === 2 ? "Final duel" : "", "big");
+    const duel = this.m.duel;
+    this.say((t) => [t.duel(duel + 1), duel === 2 ? t.finalDuel : ""], "big");
     this.renderHud();
     this.setPhase("intro");
   }
 
-  private startRound(note = "") {
+  private startRound(note?: (t: Dict) => string) {
     this.choice = [null, null];
     this.result = null;
     this.fired = false;
@@ -291,9 +355,10 @@ export class Game {
     this.fovTarget = 52;
     this.lastTick = 0;
     this.lastBeat = 0;
-    this.ui.oppStatus.textContent = "He's thinking…";
+    this.ui.oppStatus.textContent = this.t.thinking;
     this.ui.oppStatus.className = "hn-opp show";
-    this.say("", note || (this.m.round === 0 && this.m.duel === 0 ? "R · Click · Space" : ""));
+    const first = this.m.round === 0 && this.m.duel === 0;
+    this.say((t) => ["", note ? note(t) : first ? t.hint : ""]);
     this.renderHud();
     this.setPhase("choose");
   }
@@ -310,7 +375,7 @@ export class Game {
     this.result = resolveRound(c, this.m.ammo);
     this.playerHistory.push(this.result.effective[0]);
     this.ui.oppStatus.className = "hn-opp";
-    this.say("");
+    this.say();
     this.ui.timer.style.width = "0%";
     this.fovTarget = 44;
     if (Math.random() < 0.35) this.tumble.roll();
@@ -329,7 +394,7 @@ export class Game {
     if (me === "cover") { this.eyeTarget = COVER_EYE; this.sfx.cover(); }
     if (me === "shoot") this.vm.raise = 0.6;
     if (this.choice[0] === "shoot" && me === "none") this.sfx.dryFire();
-    this.say(`${LABEL[me]}  vs  ${LABEL[him]}`, "", "duo");
+    this.say((t) => [`${t.act[me]}  ${t.vs}  ${t.act[him]}`], "duo");
   }
 
   private shots() {
@@ -351,12 +416,12 @@ export class Game {
     if (r.blocked[1]) { this.spark.at(new THREE.Vector3(-0.2, 0.8, -0.7), 0.4); this.sfx.ricochet(); }
   }
 
-  private endDuel(winner: 0 | 1, sub = "") {
+  private endDuel(winner: 0 | 1, sub: (t: Dict) => string = () => "") {
     this.duelWinner = winner;
     this.timeScale = 0.35;
     if (winner === 0) {
       this.opp.dead = 0.001;
-      this.say("He's down", sub, "win");
+      this.say((t) => [t.hesDown, sub(t)], "win");
     } else {
       this.fall = 0.001;
       this.opp.aim = 1;
@@ -364,7 +429,7 @@ export class Game {
       void this.ui.red.offsetWidth;
       this.ui.red.classList.add("hit");
       this.renderer.domElement.style.filter = "grayscale(0.85) contrast(1.1)";
-      this.say("You're hit", sub, "lose");
+      this.say((t) => [t.youreHit, sub(t)], "lose");
     }
     this.sfx.sting(winner === 0);
     this.setPhase("duelEnd");
@@ -379,7 +444,7 @@ export class Game {
     this.opp.tell = 1;
     this.vm.raise = 0;
     this.fovTarget = 40;
-    this.say("Standoff", "Wait for it…", "big");
+    this.say((t) => [t.standoff, t.waitForIt], "big");
     this.setPhase("qdWait");
   }
 
@@ -404,7 +469,7 @@ export class Game {
       { falseStart: false, hitMs: this.qdBotMs },
     );
     if (res.winner === null) {
-      this.say("Both missed", "Back to it", "big");
+      this.say((t) => [t.bothMissed, t.backToIt], "big");
       this.opp.aim = 0;
       this.opp.sidestep = 0;
       this.vm.raise = 0;
@@ -419,11 +484,8 @@ export class Game {
       this.flashB.at(this.opp.muzzleWorld(p), 0.9);
       this.sfx.gunshot(true);
     }
-    const sub = falseStart
-      ? "You drew too early"
-      : this.qdPlayerMs !== null
-        ? `Your draw: ${Math.round(this.qdPlayerMs)} ms`
-        : "Too slow";
+    const ms = this.qdPlayerMs;
+    const sub = (t: Dict) => (falseStart ? t.tooEarly : ms !== null ? t.yourDraw(Math.round(ms)) : t.tooSlow);
     this.endDuel(res.winner, sub);
   }
 
@@ -513,7 +575,7 @@ export class Game {
         if (!this.choice[1]) this.opp.tell = Math.min(1, this.opp.tell + dt * 0.5 * (this.botPlan === "shoot" ? 1 : 0.6));
         if (!this.choice[1] && t >= this.botAt) {
           this.choice[1] = this.botPlan;
-          this.ui.oppStatus.textContent = "He's decided";
+          this.ui.oppStatus.textContent = this.t.decided;
           this.ui.oppStatus.className = "hn-opp show ready";
         }
         const sec = Math.floor(t);
@@ -542,7 +604,7 @@ export class Game {
           this.renderHud();
           if (r.outcome.kind === "hit") return this.endDuel(r.outcome.winner);
           if (r.outcome.kind === "standoff") return this.startQuickdraw();
-          const blocked = r.blocked[0] ? "He ducked your shot" : r.blocked[1] ? "Your cover held" : "";
+          const blocked = r.blocked[0] ? (t: Dict) => t.heDucked : r.blocked[1] ? (t: Dict) => t.coverHeld : undefined;
           this.startRound(blocked);
         }
         break;
@@ -552,7 +614,7 @@ export class Game {
         if (t - this.lastBeat > 0.38) { this.lastBeat = t; this.sfx.heartbeat(1.3); }
         if (t >= this.qdDelay) {
           this.sfx.bell();
-          this.say("DRAW!", "", "draw");
+          this.say((t) => [t.draw], "draw");
           this.opp.sidestep = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.9);
           this.vm.raise = 1;
           this.ui.cross.classList.add("show");
@@ -579,12 +641,9 @@ export class Game {
           if (w === null) this.startDuel();
           else {
             this.setPhase("matchEnd");
-            this.say("");
-            const end = this.ui.end;
-            end.querySelector(".hn-end-title")!.textContent = w === 0 ? "Victory" : "Defeat";
-            end.querySelector(".hn-end-sub")!.textContent =
-              w === 0 ? `You won ${this.m.wins[0]}–${this.m.wins[1]}. The town is yours.` : `He won ${this.m.wins[1]}–${this.m.wins[0]}. Dust yourself off.`;
-            end.classList.add("show");
+            this.say();
+            this.renderEnd();
+            this.ui.end.classList.add("show");
           }
         }
         break;

@@ -2,7 +2,7 @@
 
 A first-person western duel for the browser. Two gunslingers choose **Load**, **Fire** or **Cover** at the same time. When both fire at once, it goes to a **quickdraw**: aim and click first.
 
-Prototype: you vs a bot, one map, PC controls.
+Prototype: you vs a bot, one map, PC controls. UI in English and Korean (switch at the top right; the browser language is the default).
 
 ## Run
 
@@ -39,5 +39,6 @@ npm test        # rule tests
 | `src/game/gunslinger.ts` | Opponent model and animation |
 | `src/game/viewmodel.ts` | First-person revolver |
 | `src/game/audio.ts` | Synthesized WebAudio sound |
+| `src/game/i18n.ts` | English and Korean UI text |
 
 Stack: Next.js · Three.js · Vercel.
